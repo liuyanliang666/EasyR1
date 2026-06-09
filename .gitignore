@@ -178,6 +178,11 @@ outputs/
 checkpoints/
 wandb/
 tensorboard_log/
+tmp/
+reward_debug*.jsonl
+
+# macOS
+.DS_Store
 
 # data
 images/

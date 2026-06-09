@@ -16,8 +16,17 @@ import pytest
 import torch
 from PIL.Image import Image
 
-from verl.utils.dataset import RLHFDataset
+from verl.utils.dataset import RLHFDataset, _strip_leading_default_system_prompt
 from verl.utils.tokenizer import get_processor, get_tokenizer
+
+
+def test_strip_leading_default_system_prompt():
+    prompt = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n"
+    qwen_prompt = "<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n"
+    expected = "<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n"
+
+    assert _strip_leading_default_system_prompt(prompt) == expected
+    assert _strip_leading_default_system_prompt(qwen_prompt) == expected
 
 
 @pytest.mark.parametrize("use_fast", [True, False])
@@ -35,8 +44,17 @@ def test_image_dataset(use_fast: bool):
         truncation="right",
         filter_overlong_prompts=False,
     )
-    token_ids = [151644, 8948, 198, 2610, 525, 264, 10950, 17847, 13, 151645, 198, 151644, 872, 198, 151652, 151655]
-    assert set(dataset[0].keys()) == {
+
+    example = dataset[0]
+    messages = dataset._build_messages(dataset.dataset[0])
+    prompt = _strip_leading_default_system_prompt(
+        processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False), messages
+    )
+    token_ids = tokenizer.encode(prompt, add_special_tokens=False)[:16]
+
+    assert prompt.startswith("<|im_start|>user\n")
+    assert "You are a helpful assistant." not in prompt
+    assert set(example.keys()) == {
         "input_ids",
         "attention_mask",
         "position_ids",
@@ -44,14 +62,15 @@ def test_image_dataset(use_fast: bool):
         "ground_truth",
         "multi_modal_data",
     }
-    assert torch.all(dataset[0]["input_ids"] == torch.tensor(token_ids))
-    assert torch.all(dataset[0]["attention_mask"] == torch.ones(16))
-    assert torch.all(dataset[0]["position_ids"] == torch.arange(16).unsqueeze(0).expand(4, -1))
-    assert list(dataset[0]["position_ids"].size()) == [4, 16]  # avoid fake positive caused by broadcasting
-    assert dataset[0]["raw_prompt_ids"] == token_ids
-    assert dataset[0]["ground_truth"] == "48"
-    assert isinstance(dataset[0]["multi_modal_data"]["images"][0], Image)
+    assert torch.all(example["input_ids"] == torch.tensor(token_ids))
+    assert torch.all(example["attention_mask"] == torch.ones(16))
+    assert torch.all(example["position_ids"] == torch.arange(16).unsqueeze(0).expand(4, -1))
+    assert list(example["position_ids"].size()) == [4, 16]
+    assert example["raw_prompt_ids"] == token_ids
+    assert example["ground_truth"] == "48"
+    assert isinstance(example["multi_modal_data"]["images"][0], Image)
 
 
 if __name__ == "__main__":
-    test_image_dataset()
+    test_strip_leading_default_system_prompt()
+    test_image_dataset(True)

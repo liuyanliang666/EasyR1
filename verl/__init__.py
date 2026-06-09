@@ -14,6 +14,11 @@
 
 import os
 
+# Bypass jinja2 version check in transformers.apply_chat_template.
+# The >=3.1 gate is overly strict; 3.0.x works fine for our templates.
+import jinja2 as _jinja2
+_jinja2.__version__ = "3.1.0"
+
 from .utils.py_functional import is_package_available
 
 

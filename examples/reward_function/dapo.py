@@ -74,7 +74,7 @@ REMOVED_EXPRESSIONS = [
     "\\dots",
 ]
 
-
+# 将各种格式的数学答案统一为标准形式，便于比较
 def normalize_final_answer(final_answer: str) -> str:
     """Normalize a final answer to a quantitative reasoning question.
 
@@ -115,7 +115,7 @@ def normalize_final_answer(final_answer: str) -> str:
 
     return final_answer.strip()
 
-
+# 比较模型给出的答案和标准答案是否相同，用于计算答案是否准确
 def accuracy_reward(response: str, ground_truth: str) -> float:
     match = re.findall(r"(?i)Answer\s*:\s*([^\n]+)", response)
     answer = match[-1] if match else "[INVALID]"

@@ -84,6 +84,23 @@ def process_video(
     return fetch_video(vision_info, return_video_sample_fps=return_fps)
 
 
+_DEFAULT_SYSTEM_PROMPT_PREFIXES = (
+    "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n",
+    "<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n",
+)
+
+
+def _strip_leading_default_system_prompt(prompt: str, messages: Optional[list[dict[str, Any]]] = None) -> str:
+    if messages and messages[0].get("role") == "system":
+        return prompt
+
+    for prefix in _DEFAULT_SYSTEM_PROMPT_PREFIXES:
+        if prompt.startswith(prefix):
+            return prompt[len(prefix) :]
+
+    return prompt
+
+
 class RLHFDataset(Dataset):
     """
     We assume the dataset contains a column that contains prompts and other information
@@ -153,7 +170,7 @@ class RLHFDataset(Dataset):
         prompt_str: str = example[self.prompt_key]
         if self.format_prompt:
             format_prompt = Template(self.format_prompt.strip())
-            prompt_str = format_prompt.render(content=prompt_str)
+            prompt_str = format_prompt.render(content=prompt_str, **{k: v for k, v in example.items() if k != self.prompt_key})
 
         if self.image_key in example:
             # https://huggingface.co/docs/transformers/en/tasks/image_text_to_text
@@ -179,10 +196,17 @@ class RLHFDataset(Dataset):
         else:
             return [{"role": "user", "content": prompt_str}]
 
+    def _render_prompt(self, messages: list[dict[str, Any]]) -> str:
+        if self.processor is not None:
+            prompt = self.processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+        else:
+            prompt = self.tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+        return _strip_leading_default_system_prompt(prompt, messages)
+
     def _filter_overlong_prompts(self, example: dict[str, Any]) -> bool:
         messages = self._build_messages(example)
+        prompt = self._render_prompt(messages)
         if self.image_key in example:
-            prompt = self.processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
             images = example[self.image_key]
             if self.image_dir is not None and len(images) != 0 and isinstance(images[0], str):  # image paths
                 images = [os.path.join(self.image_dir, image) for image in images]
@@ -194,7 +218,6 @@ class RLHFDataset(Dataset):
             model_inputs = self.processor(processed_images, [prompt], add_special_tokens=False, return_tensors="pt")
             return model_inputs["input_ids"].size(-1) <= self.max_prompt_length
         elif self.video_key in example:
-            prompt = self.processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
             videos = example[self.video_key]
             if self.image_dir is not None and len(videos) != 0 and isinstance(videos[0], str):  # video paths
                 videos = [os.path.join(self.image_dir, video) for video in videos]
@@ -208,7 +231,7 @@ class RLHFDataset(Dataset):
             )
             return model_inputs["input_ids"].size(-1) <= self.max_prompt_length
         else:
-            input_ids = self.tokenizer.apply_chat_template(messages, add_generation_prompt=True)
+            input_ids = self.tokenizer(prompt, add_special_tokens=False)["input_ids"]
             return len(input_ids) <= self.max_prompt_length
 
     def __len__(self):
@@ -218,9 +241,9 @@ class RLHFDataset(Dataset):
         example: dict = self.dataset[index]
         messages = self._build_messages(example)
         example.pop(self.prompt_key, None)
+        prompt = self._render_prompt(messages)
 
         if self.image_key in example:
-            prompt = self.processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
             images = example.pop(self.image_key)
             if self.image_dir is not None and len(images) != 0 and isinstance(images[0], str):  # image paths
                 images = [os.path.join(self.image_dir, image) for image in images]
@@ -234,7 +257,6 @@ class RLHFDataset(Dataset):
             attention_mask = model_inputs.pop("attention_mask")[0]
             example["multi_modal_data"] = {"images": images}
         elif self.video_key in example:
-            prompt = self.processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
             videos = example.pop(self.video_key)
             if self.image_dir is not None and len(videos) != 0 and isinstance(videos[0], str):  # video paths
                 videos = [os.path.join(self.image_dir, video) for video in videos]
@@ -258,7 +280,6 @@ class RLHFDataset(Dataset):
             attention_mask = model_inputs.pop("attention_mask")[0]
             example["multi_modal_data"] = {"videos": videos}
         else:
-            prompt = self.tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
             model_inputs = self.tokenizer([prompt], add_special_tokens=False, return_tensors="pt")
             input_ids = model_inputs.pop("input_ids")[0]
             attention_mask = model_inputs.pop("attention_mask")[0]
